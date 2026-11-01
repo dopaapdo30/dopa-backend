@@ -57,7 +57,8 @@ public class GlobalExceptionHandler {
     // 2. Atrapa errores de negocio generales
     @ExceptionHandler(RuntimeException.class)
     public ResponseEntity<ErrorResponseDTO> handleRuntimeException(RuntimeException ex) {
-        log.error("Error de Operación interceptado: ", ex);
+        // 🔥 T8: Registramos el mensaje principal, no la traza completa, para evitar fugas de datos
+        log.error("Error de Operación interceptado: {}", ex.getMessage());
         ErrorResponseDTO error = new ErrorResponseDTO(
                 HttpStatus.BAD_REQUEST.value(),
                 "Error de Operación",
@@ -70,7 +71,8 @@ public class GlobalExceptionHandler {
     // 3. Atrapa errores críticos del servidor
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponseDTO> handleGlobalException(Exception e, WebRequest request) {
-        log.error("Error Crítico No Controlado en el Servidor: ", e);
+        // 🔥 T8: Registramos solo el mensaje principal. Si es crítico, se registra el tipo de error
+        log.error("Error Crítico No Controlado [{}]: {}", e.getClass().getSimpleName(), e.getMessage());
         ErrorResponseDTO error = new ErrorResponseDTO(
                 HttpStatus.INTERNAL_SERVER_ERROR.value(),
                 "Error Crítico",

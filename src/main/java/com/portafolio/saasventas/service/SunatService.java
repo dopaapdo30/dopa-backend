@@ -5,9 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.portafolio.saasventas.entity.DetalleVenta;
+import com.portafolio.saasventas.entity.Empresa;
 import com.portafolio.saasventas.entity.Venta;
+import com.portafolio.saasventas.security.TokenEncryptionUtil;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -24,18 +25,15 @@ import java.util.UUID;
 @Service
 public class SunatService {
 
-    @Value("${NUBEFACT_TOKEN:CAMBIAR}")
-    private String tokenNubefact;
-
-    private final String URL_NUBEFACT = "https://api.nubefact.com/api/v1/70eeffde-c3bd-45d8-9463-832cde030fd2";
-
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
     private final SunatTransaccionService sunatTransaccionService;
+    private final TokenEncryptionUtil tokenEncryptionUtil;
 
-    public SunatService(ObjectMapper objectMapper, SunatTransaccionService sunatTransaccionService) {
+    public SunatService(ObjectMapper objectMapper, SunatTransaccionService sunatTransaccionService, TokenEncryptionUtil tokenEncryptionUtil) {
         this.objectMapper = objectMapper;
         this.sunatTransaccionService = sunatTransaccionService;
+        this.tokenEncryptionUtil = tokenEncryptionUtil;
         
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(5000);
@@ -45,73 +43,88 @@ public class SunatService {
 
     @Async
     public void enviarComprobanteASunat(UUID ventaId) {
-        // (a) Reclamar atómicamente la venta
         if (!sunatTransaccionService.reclamarVentaAsync(ventaId)) {
             log.warn("Venta {} ignorada. Hilo Async no pudo reclamarla (Ya la tomó el Cron u otro Hilo).", ventaId);
             return; 
         }
 
-        // Leer datos rápido para armar el JSON
         Venta venta = sunatTransaccionService.obtenerVentaSoloLectura(ventaId);
         if (venta == null || "TICKET".equals(venta.getSerieCorrelativo())) return;
 
-        // (b) Llamar a Nubefact (SIN TRANSACCIÓN en BD)
+        Empresa empresa = venta.getEmpresa();
+        if (empresa.getNubefactToken() == null || empresa.getNubefactUrl() == null || empresa.getNubefactToken().isEmpty()) {
+            log.error("La empresa {} no tiene configurado el Token o URL de Nubefact.", empresa.getRazonSocial());
+            sunatTransaccionService.procesarFallo(ventaId, "Credenciales de SUNAT/Nubefact no configuradas para esta empresa.", true);
+            return;
+        }
+
         try {
+            // 🔥 T4: Descifrar el token en memoria antes de usarlo
+            String tokenDescifrado = tokenEncryptionUtil.decrypt(empresa.getNubefactToken());
+            
             ObjectNode payload = construirPayloadNubefact(venta);
             HttpHeaders headers = new HttpHeaders();
-            headers.set("Authorization", "Token token=\"" + tokenNubefact + "\"");
+            headers.set("Authorization", "Token token=\"" + tokenDescifrado + "\"");
             headers.set("Content-Type", "application/json");
 
             HttpEntity<String> requestEntity = new HttpEntity<>(payload.toString(), headers);
 
-            log.info("Hilo Async: Enviando comprobante {} a SUNAT...", venta.getSerieCorrelativo());
-            ResponseEntity<String> response = restTemplate.exchange(URL_NUBEFACT, HttpMethod.POST, requestEntity, String.class);
+            log.info("Hilo Async: Enviando {} a SUNAT (Empresa: {})...", venta.getSerieCorrelativo(), empresa.getRazonSocial());
+            ResponseEntity<String> response = restTemplate.exchange(empresa.getNubefactUrl(), HttpMethod.POST, requestEntity, String.class);
 
             JsonNode jsonResponse = objectMapper.readTree(response.getBody());
             
-            // (c) Guardar resultado EXITO
             sunatTransaccionService.guardarExitoSunat(ventaId, jsonResponse);
             log.info("Hilo Async: Comprobante {} ACEPTADO por SUNAT", venta.getSerieCorrelativo());
 
         } catch (HttpClientErrorException e) {
             log.error("Rechazo de SUNAT (Datos/4xx) para {}: {}", venta.getSerieCorrelativo(), e.getResponseBodyAsString());
-            // TRUE indica que es un error de datos irrecuperable, va directo a ERROR
             sunatTransaccionService.procesarFallo(ventaId, e.getResponseBodyAsString(), true);
         } catch (Exception e) {
             log.warn("Error de red o servidor (5xx) enviando {}. Entrando a lógica de reintentos.", venta.getSerieCorrelativo());
-            // FALSE indica que es temporal, calcula tiempo de espera y vuelve a PENDIENTE
             sunatTransaccionService.procesarFallo(ventaId, e.getMessage(), false);
         }
     }
 
-    // 🔥 Método para que el Cron reintente (Igual al de arriba pero Síncrono y recibiendo el objeto)
     public void enviarSincronoParaCron(Venta venta) {
+        Empresa empresa = venta.getEmpresa();
+        if (empresa.getNubefactToken() == null || empresa.getNubefactUrl() == null || empresa.getNubefactToken().isEmpty()) {
+            sunatTransaccionService.procesarFallo(venta.getId(), "Credenciales de SUNAT/Nubefact no configuradas para esta empresa.", true);
+            return;
+        }
+
         try {
+            // 🔥 T4: Descifrar el token en memoria antes de usarlo
+            String tokenDescifrado = tokenEncryptionUtil.decrypt(empresa.getNubefactToken());
+            
             ObjectNode payload = construirPayloadNubefact(venta);
             HttpHeaders headers = new HttpHeaders();
-            headers.set("Authorization", "Token token=\"" + tokenNubefact + "\"");
+            headers.set("Authorization", "Token token=\"" + tokenDescifrado + "\"");
             headers.set("Content-Type", "application/json");
 
             HttpEntity<String> requestEntity = new HttpEntity<>(payload.toString(), headers);
-            ResponseEntity<String> response = restTemplate.exchange(URL_NUBEFACT, HttpMethod.POST, requestEntity, String.class);
+            ResponseEntity<String> response = restTemplate.exchange(empresa.getNubefactUrl(), HttpMethod.POST, requestEntity, String.class);
 
             JsonNode jsonResponse = objectMapper.readTree(response.getBody());
-            
-            // ÉXITO
             sunatTransaccionService.guardarExitoSunat(venta.getId(), jsonResponse);
 
         } catch (HttpClientErrorException e) {
-            // ERROR DE DATOS (Va a estado ERROR definitivo)
             sunatTransaccionService.procesarFallo(venta.getId(), e.getResponseBodyAsString(), true);
         } catch (Exception e) {
-            // FALLO DE RED (Suma intento y calcula siguiente espera)
             sunatTransaccionService.procesarFallo(venta.getId(), e.getMessage(), false);
         }
     }
 
-    // Método de consulta previa para el Cron (Se mantiene igual)
     public JsonNode consultarComprobanteEnNubefact(Venta venta) {
+        Empresa empresa = venta.getEmpresa();
+        if (empresa.getNubefactToken() == null || empresa.getNubefactUrl() == null || empresa.getNubefactToken().isEmpty()) {
+            return null;
+        }
+
         try {
+            // 🔥 T4: Descifrar el token en memoria antes de usarlo
+            String tokenDescifrado = tokenEncryptionUtil.decrypt(empresa.getNubefactToken());
+            
             ObjectNode payload = objectMapper.createObjectNode();
             payload.put("operacion", "consultar_comprobante");
             payload.put("tipo_de_comprobante", venta.getTipoComprobante().equalsIgnoreCase("FACTURA") ? 1 : 2);
@@ -121,11 +134,11 @@ public class SunatService {
             payload.put("numero", Integer.parseInt(partes[1]));
 
             HttpHeaders headers = new HttpHeaders();
-            headers.set("Authorization", "Token token=\"" + tokenNubefact + "\"");
+            headers.set("Authorization", "Token token=\"" + tokenDescifrado + "\"");
             headers.set("Content-Type", "application/json");
 
             HttpEntity<String> request = new HttpEntity<>(payload.toString(), headers);
-            ResponseEntity<String> response = restTemplate.exchange(URL_NUBEFACT, HttpMethod.POST, request, String.class);
+            ResponseEntity<String> response = restTemplate.exchange(empresa.getNubefactUrl(), HttpMethod.POST, request, String.class);
             
             return objectMapper.readTree(response.getBody());
         } catch (Exception e) {
@@ -158,7 +171,9 @@ public class SunatService {
         root.put("total_gravada", venta.getOpGravadas());
         root.put("total_igv", venta.getIgv());
         root.put("total", venta.getTotal());
-        root.put("enviar_automaticamente_a_la_sunat", true);
+        
+        boolean enviarASunat = venta.getEmpresa().getNubefactModoProduccion() != null ? venta.getEmpresa().getNubefactModoProduccion() : false;
+        root.put("enviar_automaticamente_a_la_sunat", enviarASunat);
         root.put("enviar_automaticamente_al_cliente", false);
 
         ArrayNode items = root.putArray("items");

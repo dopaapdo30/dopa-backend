@@ -30,6 +30,25 @@ public class Empresa {
     private String telefono;
 
     private Boolean activo = true;
+
+    // =========================================================================================
+    // 🔥 TAREA T3: CREDENCIALES MULTI-TENANT (SUNAT/NUBEFACT)
+    // =========================================================================================
+
+    // Token único de Nubefact otorgado a cada empresa
+    @Column(name = "nubefact_token", length = 255)
+    private String nubefactToken;
+
+    // URL específica a la que se envían las facturas (normalmente varía por ruta)
+    @Column(name = "nubefact_url", length = 255)
+    private String nubefactUrl;
+
+    // Controla si la empresa está en modo pruebas o ya factura de verdad (producción)
+    @Column(name = "nubefact_modo_produccion")
+    private Boolean nubefactModoProduccion = false;
+
+    // =========================================================================================
+
     @Column(name = "version_documento_legal", length = 50)
     private String versionDocumentoLegal;
 

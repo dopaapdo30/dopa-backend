@@ -31,3 +31,14 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Archivos de Entorno ###
+.env
+.env.local
+.env.*
+
+### Logs y Backups ###
+*.log
+*.sql.bak
+*.backup
+*.dmp

@@ -282,6 +282,16 @@ public class VentaService {
             throw new RuntimeException("Esta venta ya se encuentra anulada.");
         }
 
+        // 🔥 T6: Bloqueo de anulación para comprobantes aceptados por SUNAT
+        if ("ACEPTADO".equalsIgnoreCase(venta.getEstadoSunat())) {
+            throw new RuntimeException("Regla de Negocio: No se puede anular un comprobante que ya fue ACEPTADO por SUNAT. Se requiere emitir una Nota de Crédito (Funcionalidad próxima).");
+        }
+        
+        // Bloqueo adicional: Evitar anular mientras se está enviando a SUNAT
+        if ("ENVIANDO".equalsIgnoreCase(venta.getEstadoSunat())) {
+            throw new RuntimeException("El comprobante se está comunicando con SUNAT en este momento. Espere un momento e intente de nuevo.");
+        }
+
         String comprobanteAnulado = venta.getSerieCorrelativo() != null ? venta.getSerieCorrelativo() : venta.getCodigoPreventa();
         
         venta.setEstadoSunat("ANULADO");

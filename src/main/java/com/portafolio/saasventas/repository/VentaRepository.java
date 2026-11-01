@@ -49,9 +49,16 @@ public interface VentaRepository extends JpaRepository<Venta, UUID> {
     @Query(value = "UPDATE ventas SET estado_sunat = 'ENVIANDO', fecha_envio_inicio = CURRENT_TIMESTAMP, intentos_envio = COALESCE(intentos_envio, 0) + 1 WHERE id = :id AND estado_sunat = 'PENDIENTE' AND (proximo_intento_envio IS NULL OR proximo_intento_envio <= CURRENT_TIMESTAMP)", nativeQuery = true)
     int reclamarVentaAtomo(@Param("id") UUID id);
 
-    // 2. Bloqueo para Cron (Ignora las que están en ERROR, y respeta la espera)
-    @Query(value = "SELECT id FROM ventas WHERE (estado_sunat = 'PENDIENTE' AND (proximo_intento_envio IS NULL OR proximo_intento_envio <= CURRENT_TIMESTAMP)) OR (estado_sunat = 'ENVIANDO' AND fecha_envio_inicio < CURRENT_TIMESTAMP - INTERVAL '5 minutes') ORDER BY proximo_intento_envio ASC NULLS FIRST, fecha_venta ASC LIMIT :limit FOR UPDATE SKIP LOCKED", nativeQuery = true)
-    List<UUID> buscarIdsParaCronConBloqueo(@Param("limit") int limit);
+    // 2. Bloqueo para Cron (Calculado en Java para compatibilidad H2/PostgreSQL)
+    @Query(value = "SELECT id FROM ventas WHERE " +
+           "(estado_sunat = 'PENDIENTE' AND (proximo_intento_envio IS NULL OR proximo_intento_envio <= :ahora)) " +
+           "OR (estado_sunat = 'ENVIANDO' AND fecha_envio_inicio < :limiteTiempo) " +
+           "ORDER BY proximo_intento_envio ASC NULLS FIRST, fecha_venta ASC LIMIT :limite " +
+           "FOR UPDATE SKIP LOCKED", nativeQuery = true)
+    List<UUID> buscarIdsParaCronConBloqueo(
+           @Param("ahora") LocalDateTime ahora, 
+           @Param("limiteTiempo") LocalDateTime limiteTiempo, 
+           @Param("limite") int limite);
 
     // 3. Reclamo por lotes (Cron). Incrementa intento +1
     @Modifying

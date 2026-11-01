@@ -73,15 +73,19 @@ public class SunatTransaccionService {
         ventaRepository.save(venta);
     }
 
-    // 3. Reclamo atómico por lotes para el Cron (Ya viene con intentos sumados de BD)
+    // 3. Reclamo atómico por lotes para el Cron
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public List<Venta> reclamarLoteCronSeguro(int limit) {
-        List<UUID> ids = ventaRepository.buscarIdsParaCronConBloqueo(limit);
-        if (ids == null || ids.isEmpty()) { 
-            return List.of(); 
+        java.time.LocalDateTime ahora = java.time.LocalDateTime.now();
+        java.time.LocalDateTime limiteTiempo = ahora.minusMinutes(5);
+        
+        List<UUID> ids = ventaRepository.buscarIdsParaCronConBloqueo(ahora, limiteTiempo, limit);
+        
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
         }
-        ventaRepository.marcarLoteEnviando(ids); 
-        return ventaRepository.findAllById(ids); 
+        ventaRepository.marcarLoteEnviando(ids);
+        return ventaRepository.findAllById(ids);
     }
     
     // 4. Lectura pura sin bloquear tablas

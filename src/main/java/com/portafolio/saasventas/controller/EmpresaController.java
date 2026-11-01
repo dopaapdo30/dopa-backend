@@ -1,5 +1,6 @@
 package com.portafolio.saasventas.controller;
 
+import com.portafolio.saasventas.dto.EmpresaDTO;
 import com.portafolio.saasventas.entity.Empresa;
 import com.portafolio.saasventas.service.EmpresaService;
 import org.springframework.http.HttpStatus;
@@ -22,8 +23,6 @@ public class EmpresaController {
 
     // =================================================================================
     // 🔥 BLINDAJE 1: Bloqueo de ruta obsoleta y peligrosa
-    // Las empresas nuevas ahora se crean de forma segura a través de AuthController.
-    // Evitamos que usuarios logueados creen "empresas basura" directamente aquí.
     // =================================================================================
     @PostMapping
     public ResponseEntity<?> registrarEmpresa(@RequestBody Empresa empresa) {
@@ -32,12 +31,12 @@ public class EmpresaController {
     }
 
     // =================================================================================
-    // 🔥 BLINDAJE 2: Evitar que un inquilino espíe los datos privados de otra empresa
+    // 🔥 BLINDAJE 2 y T4: Aislamiento y ocultamiento de token con DTO
     // =================================================================================
     @GetMapping("/{id}")
     public ResponseEntity<?> buscarEmpresa(
             @PathVariable UUID id,
-            @RequestAttribute("empresaId") String tokenEmpresaId) { // Extraído de la "Pulsera VIP"
+            @RequestAttribute("empresaId") String tokenEmpresaId) { 
         
         // Verificamos que el ID de la URL coincida con el ID oculto en el Token
         if (!id.toString().equals(tokenEmpresaId)) {
@@ -46,7 +45,21 @@ public class EmpresaController {
         }
 
         return empresaService.buscarPorId(id)
-                .map(empresa -> ResponseEntity.ok((Object) empresa))
+                .map(empresa -> {
+                    // Mapeo seguro: Evita que el token cifrado y la URL viajen al frontend
+                    EmpresaDTO dto = new EmpresaDTO();
+                    dto.setId(empresa.getId());
+                    dto.setRuc(empresa.getRuc());
+                    dto.setRazonSocial(empresa.getRazonSocial());
+                    dto.setNombreComercial(empresa.getNombreComercial());
+                    dto.setDireccion(empresa.getDireccion());
+                    dto.setTelefono(empresa.getTelefono());
+                    dto.setActivo(empresa.getActivo());
+                    dto.setNubefactModoProduccion(empresa.getNubefactModoProduccion());
+                    dto.setCreatedAt(empresa.getCreatedAt());
+                    
+                    return ResponseEntity.ok((Object) dto);
+                })
                 .orElse(ResponseEntity.status(HttpStatus.NOT_FOUND)
                         .body(Map.of("error", "Empresa no encontrada en la base de datos.")));
     }
